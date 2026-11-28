@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="also store the downloaded HTML pages in DIR")
     ap.add_argument("--from-sources", type=Path, metavar="DIR",
                     help="parse pages stored with --save-sources instead of downloading")
+    ap.add_argument("--current-json", action="store_true",
+                    help="also write current.json alongside the .sqlite file")
     args = ap.parse_args(argv)
 
     if args.from_sources:
@@ -41,6 +43,9 @@ def main(argv: list[str] | None = None) -> int:
 
     tt = normalize.build(views)
     path, counts = db.write(tt, src, args.out_dir)
+    if args.current_json:
+        manifest = db.write_current_json(path)
+        print(f"Wrote {manifest}")
 
     print(f"Wrote {path}")
     print("  " + ", ".join(f"{k}={v}" for k, v in counts.items()))

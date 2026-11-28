@@ -1,0 +1,76 @@
+name: Update GTU timetable data
+
+on:
+  schedule:
+    # GTU asks students to check next week's timetable on Saturdays.
+    # Run Saturday 18:00 UTC (22:00 Asia/Tbilisi) and Sunday 04:00 UTC (08:00 Asia/Tbilisi).
+    - cron: "0 18 * * 6"
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run parser unit tests
+        run: python -m unittest discover -s tests -t .
+
+      - name: Fetch and build latest timetable
+        run: python -m gtu_timetable_parser -o data --current-json
+
+      - name: Commit updated timetable if source changed
+        run: |
+          python - <<'PY'
+          import json, sqlite3, subprocess, sys
+          from pathlib import Path
+
+          def read_state(ref_prefix: str | None) -> dict | None:
+              try:
+                  if ref_prefix is None:
+                      cur = json.loads(Path("data/current.json").read_text("utf-8"))
+                      con = sqlite3.connect(f"file:data/{cur['file']}?mode=ro", uri=True)
+                      meta = dict(con.execute("SELECT key, value FROM meta"))
+                      con.close()
+                  else:
+                      cur_raw = subprocess.check_output(["git", "show", f"{ref_prefix}:data/current.json"], text=True)
+                      cur = json.loads(cur_raw)
+                      sqlite_bytes = subprocess.check_output(["git", "show", f"{ref_prefix}:data/{cur['file']}"])
+                      tmp = Path("/tmp/prev.sqlite")
+                      tmp.write_bytes(sqlite_bytes)
+                      con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+                      meta = dict(con.execute("SELECT key, value FROM meta"))
+                      con.close()
+                      tmp.unlink(missing_ok=True)
+                  return {
+                      "file": cur.get("file"),
+                      "week": cur.get("week"),
+                      "lessons": cur.get("lessons"),
+                      "teachers_lm": meta.get("source_teachers_last_modified"),
+                      "groups_lm": meta.get("source_groups_last_modified"),
+                      "rooms_lm": meta.get("source_rooms_last_modified"),
+                  }
+              except Exception:
+                  return None
+
+          prev = read_state("HEAD")
+          curr = read_state(None)
+          if prev == curr:
+              print("No upstream timetable change detected; skipping commit.")
+              sys.exit(0)
+
+          week = curr.get("week") if curr else "?"
+          subprocess.check_call(["git", "config", "user.name", "github-actions[bot]"])
+          subprocess.check_call(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"])
+          subprocess.check_call(["git", "add", "data"])
+          subprocess.check_call(["git", "commit", "-m", f"Update timetable data (week {week})"])
+          subprocess.check_call(["git", "push"])
+          PY

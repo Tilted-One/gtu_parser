@@ -72,26 +72,93 @@ def fetch(url: str, retries: int = 3, timeout: float = 120) -> Page:
     raise RuntimeError(f"failed to download {url}: {last_error}")
 
 
-class _LinkParser(HTMLParser):
-    def __init__(self) -> None:
+WEEK_KA_RE = re.compile(r"\b([IVXLC]+|\d+)\s+კვირის ცხრილი", re.IGNORECASE)
+WEEK_EN_RE = re.compile(r"\bWeek\s+([IVXLC]+|\d+)\b", re.IGNORECASE)
+BLOCK_TAGS = frozenset({"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "td", "th", "section", "article", "header", "footer"})
+
+
+@dataclass
+class _WeekSection:
+    week: int | None = None
+    week_label: str | None = None
+    links: dict[str, str] = field(default_factory=dict)
+
+
+class _InfoParser(HTMLParser):
+    """Collect timetable week headings and view links in DOM order."""
+
+    def __init__(self, base_url: str) -> None:
         super().__init__(convert_charrefs=True)
-        self.links: list[tuple[str, str]] = []
-        self._href: str | None = None
+        self.base_url = base_url
+        self.sections: list[_WeekSection] = []
+        self._cur = _WeekSection()
+        self._skip_depth = 0
+        self._a_href: str | None = None
+        self._a_text: list[str] = []
         self._text: list[str] = []
 
+    def _push_section(self, week: int | None = None, week_label: str | None = None) -> None:
+        if self._cur.week is not None or self._cur.links:
+            self.sections.append(self._cur)
+        self._cur = _WeekSection(week=week, week_label=week_label)
+
+    def _flush_text(self) -> None:
+        if not self._text:
+            return
+        text = clean("".join(self._text))
+        self._text.clear()
+        if not text:
+            return
+        matches = list(WEEK_KA_RE.finditer(text)) or list(WEEK_EN_RE.finditer(text))
+        for m in matches:
+            self._push_section(_parse_week_num(m.group(1)), m.group(0))
+
     def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
         if tag == "a":
-            self._href = dict(attrs).get("href")
-            self._text = []
+            self._flush_text()
+            self._a_href = dict(attrs).get("href")
+            self._a_text = []
+        elif tag in BLOCK_TAGS or tag == "br":
+            self._flush_text()
 
     def handle_endtag(self, tag):
-        if tag == "a" and self._href is not None:
-            self.links.append((self._href, clean("".join(self._text))))
-            self._href = None
+        if tag in ("script", "style"):
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if self._skip_depth:
+            return
+        if tag == "a" and self._a_href is not None:
+            text = clean("".join(self._a_text))
+            href = urllib.parse.urljoin(self.base_url, self._a_href)
+            self._a_href = None
+            for view, (label_ka, label_en) in VIEW_LABELS.items():
+                if label_ka in text or text.lower().startswith(label_en):
+                    if view in self._cur.links:
+                        self._push_section()
+                    self._cur.links[view] = href
+                    break
+        elif tag in BLOCK_TAGS:
+            self._flush_text()
 
     def handle_data(self, data):
-        if self._href is not None:
+        if self._skip_depth:
+            return
+        if self._a_href is not None:
+            self._a_text.append(data)
+        else:
             self._text.append(data)
+
+    def close(self):
+        super().close()
+        self._flush_text()
+        if self._cur.week is not None or self._cur.links:
+            self.sections.append(self._cur)
+            self._cur = _WeekSection()
 
 
 def period_from_url(url: str) -> str:
@@ -114,37 +181,63 @@ def _roman(s: str) -> int | None:
     return total
 
 
-def find_view_links(info: Page) -> dict[str, str]:
-    parser = _LinkParser()
+def _parse_week_num(token: str) -> int | None:
+    return int(token) if token.isdigit() else _roman(token.upper())
+
+
+def _week_from_links(links: dict[str, str]) -> int | None:
+    for view in ("groups", "teachers", "rooms"):
+        url = links.get(view)
+        if not url:
+            continue
+        m = re.search(r"_(\d+)\.html$", urllib.parse.unquote(url))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def discover(info: Page) -> tuple[dict[str, str], int | None, str | None]:
+    """Select the highest/latest complete week section from the info page."""
+    parser = _InfoParser(info.url)
     parser.feed(info.html)
-    found: dict[str, str] = {}
-    for view, (label_ka, label_en) in VIEW_LABELS.items():
-        for href, text in parser.links:
-            if label_ka in text or text.lower().startswith(label_en):
-                found[view] = urllib.parse.urljoin(info.url, href)
-                break
-    missing = [v for v in VIEWS if v not in found]
-    if missing:
+    parser.close()
+
+    complete: list[_WeekSection] = []
+    for sec in parser.sections:
+        if all(v in sec.links for v in VIEWS):
+            if sec.week is None:
+                sec.week = _week_from_links(sec.links)
+            complete.append(sec)
+
+    if not complete:
+        best_partial = max(parser.sections, key=lambda s: len(s.links), default=_WeekSection())
+        missing = [v for v in VIEWS if v not in best_partial.links]
         raise RuntimeError(f"links not found on {info.url}: {', '.join(missing)}")
-    return found
+
+    _, chosen = max(
+        enumerate(complete),
+        key=lambda item: (item[1].week if item[1].week is not None else -1, item[0]),
+    )
+    return chosen.links, chosen.week, chosen.week_label
+
+
+def find_view_links(info: Page) -> dict[str, str]:
+    links, _, _ = discover(info)
+    return links
 
 
 def find_week(info: Page, links: dict[str, str]) -> tuple[int | None, str | None]:
-    text = clean(re.sub(r"<[^>]+>", " ", info.html))
-    m = re.search(r"\b([IVXLC]+)\s+კვირის ცხრილი", text) or re.search(
-        r"Week\s+([IVXLC]+)\b", text
-    )
-    if m:
-        return _roman(m.group(1)), m.group(0)
-    m = re.search(r"_(\d+)\.html$", urllib.parse.unquote(links["groups"]))
-    return (int(m.group(1)), None) if m else (None, None)
+    chosen_links, week, week_label = discover(info)
+    if links == chosen_links:
+        return week, week_label
+    inferred = _week_from_links(links)
+    return (inferred, None) if inferred is not None else (week, week_label)
 
 
 def download(start_url: str = START_URL) -> Sources:
     info = fetch(start_url)
-    links = find_view_links(info)
+    links, week, week_label = discover(info)
     views = {view: fetch(url) for view, url in links.items()}
-    week, week_label = find_week(info, links)
     return Sources(info, views, period_from_url(info.url), week, week_label, links)
 
 

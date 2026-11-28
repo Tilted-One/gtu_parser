@@ -89,6 +89,44 @@ class HelpersTest(unittest.TestCase):
         self.assertTrue(src.links["teachers"].endswith("teachers%202026_2027_I_7.html"))
         self.assertEqual(db.output_name(src.period), "2026__2027_I_B.sqlite")
 
+    def test_multi_week_info_selects_highest_complete_week(self):
+        multi = """<html><body>
+        <p><strong>IX კვირის ცხრილი / Week IX Timetable</strong></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/teachers%202026_2027_I_9.html">პედაგოგები / Teache</a><a href="http://leqtori.gtu.ge:9000/public/prof_teachers.html">rs</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/groups%202026_2027_I_9.html">ჯგუფები / Groups</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/rooms%202026_2027_I_9.html">აუდიტორიები / Rooms</a></p>
+        <p><strong>X კვირის ცხრილი / Week X Timetable</strong></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/teachers%202026_2027_I_10.html">პედაგოგები / Teache</a><a href="http://leqtori.gtu.ge:9000/public/prof_teachers.html">rs</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/groups%202026_2027_I_10.html">ჯგუფები / Groups</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/rooms%202026_2027_I_10.html">აუდიტორიები / Rooms</a></p>
+        <p><strong>XI კვირის ცხრილი / Week XI Timetable</strong></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/teachers%202026_2027_I_11.html">პედაგოგები / Teache</a></p>
+        </body></html>"""
+        info = sources.Page("https://leqtori.gtu.ge/2026__2027/I/B/info", multi)
+        links, week, label = sources.discover(info)
+        self.assertEqual(week, 10)
+        self.assertEqual(label, "X კვირის ცხრილი")
+        self.assertTrue(links["teachers"].endswith("_10.html"))
+        self.assertTrue(links["groups"].endswith("_10.html"))
+        self.assertTrue(links["rooms"].endswith("_10.html"))
+
+    def test_multi_week_info_descending_order(self):
+        desc = """<html><body>
+        <p><strong>X კვირის ცხრილი / Week X Timetable</strong></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/teachers%202026_2027_I_10.html">პედაგოგები / Teachers</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/groups%202026_2027_I_10.html">ჯგუფები / Groups</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/rooms%202026_2027_I_10.html">აუდიტორიები / Rooms</a></p>
+        <p><strong>IX კვირის ცხრილი / Week IX Timetable</strong></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/teachers%202026_2027_I_9.html">პედაგოგები / Teachers</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/groups%202026_2027_I_9.html">ჯგუფები / Groups</a></p>
+        <p><a href="http://leqtori.gtu.ge:9000/public/rooms%202026_2027_I_9.html">აუდიტორიები / Rooms</a></p>
+        </body></html>"""
+        info = sources.Page("https://leqtori.gtu.ge/2026__2027/I/B/info", desc)
+        links, week, label = sources.discover(info)
+        self.assertEqual(week, 10)
+        self.assertEqual(label, "X კვირის ცხრილი")
+        self.assertTrue(links["groups"].endswith("_10.html"))
+
 
 class EndToEndTest(unittest.TestCase):
     def setUp(self):

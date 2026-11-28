@@ -1,13 +1,13 @@
 {
   "file": "2026__2027_I_B.sqlite",
-  "version": "58c5d7025444356c",
+  "version": "ee4bbfbce3103b9b",
   "size": 2498560,
-  "lessons": 11025,
+  "lessons": 11036,
   "period": "2026__2027/I/B",
   "academic_year": "2026-2027",
   "semester": "I",
-  "week": "7",
-  "week_label": "VII კვირის ცხრილი",
-  "generated_at": "2026-11-01T18:16:54+00:00",
+  "week": "10",
+  "week_label": "X კვირის ცხრილი",
+  "generated_at": "2026-11-28T07:59:28+00:00",
   "schema_version": "1"
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -211,3 +212,38 @@ def write(tt: Timetable, sources: Sources, out_dir: Path) -> tuple[Path, dict[st
     con.close()
     os.replace(tmp, path)
     return path, counts
+
+
+def write_current_json(sqlite_path: Path) -> Path:
+    """Write data/current.json alongside sqlite_path for static web consumers."""
+    con = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
+    try:
+        meta = dict(con.execute("SELECT key, value FROM meta"))
+        lessons = con.execute("SELECT count(*) FROM lesson").fetchone()[0]
+    finally:
+        con.close()
+
+    raw = sqlite_path.read_bytes()
+    current = {
+        "file": sqlite_path.name,
+        "version": hashlib.sha256(raw).hexdigest()[:16],
+        "size": len(raw),
+        "lessons": lessons,
+        **{
+            k: meta.get(k)
+            for k in (
+                "period",
+                "academic_year",
+                "semester",
+                "week",
+                "week_label",
+                "generated_at",
+                "schema_version",
+            )
+        },
+    }
+    out = sqlite_path.with_name("current.json")
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    return out
